@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "lines": [
     [
       {
@@ -74,7 +74,7 @@
       {
         "id": "c51095a0-ad24-451a-b09b-ded5525c91de",
         "type": "custom-command",
-        "commandPath": "/home/dillon/.claude/plugins/cache/caveman/caveman/84cc3c14fa1e/hooks/caveman-statusline.sh",
+        "commandPath": "/home/dillon/.claude/plugins/marketplaces/caveman/src/hooks/caveman-statusline.sh",
         "preserveColors": true
       }
     ]

@@ -389,7 +389,9 @@ Portable user-level config for the `claude` CLI plus the `ccstatusline` status b
 
 Tracked: status line command (`ccstatusline`), `skipAutoPermissionPrompt`, caveman plugin marketplace + enablement. Not tracked: per-machine Stop hooks, local-directory plugin marketplaces (like the `themes` marketplace at `~/lab/projectorion/themes`), locally-enabled plugins like `rock@themes`.
 
-First-time setup on a new machine: `npm install -g ccstatusline`, then `./install.sh`, then open a new shell, then launch `claude`. Caveman marketplace + plugin auto-resolve on first run. Full notes (including the caveman statusline path-hash quirk) in `claude/README.md`.
+`install.sh` also installs the native Linux `claude` to `~/.local/bin/claude`, plus a Linux Node LTS (to `~/.local/node`, skipped if you already have one, e.g. via nvm) for `ccstatusline`, when they're missing. On WSL2, `shell/wsl-path.sh` (sourced by `shell/bashrc` and `install.sh`) strips the Windows `PATH` that WSL appends, keeping only the interop dirs the repo uses (`powershell.exe`, `cmd.exe`, `wezterm.exe`, VS Code's `code`). Before this, Windows-side npm installs of `claude` and `ccstatusline` shadowed the Linux ones and broke: wrong settings and no screenshot paste for `claude`, and a blank status line for `ccstatusline`. To keep another Windows dir, append it to PATH in `~/.bashrc.local`.
+
+First-time setup on a new machine: `./install.sh`, then open a new shell, then launch `claude`. Caveman marketplace + plugin auto-resolve on first run. Full notes (including where the caveman statusline line points and why) in `claude/README.md`.
 
 Requires `jq` for the merge step; install step skips with a notice if missing.
 

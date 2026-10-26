@@ -22,7 +22,7 @@ command -v wezterm >/dev/null 2>&1 && alias imcat='wezterm imgcat'
 export PATH="$PATH:$HOME/go/bin"
 export PATH="$HOME/.local/bin:$PATH"
 [ -d /opt/nvim-linux64/bin ] && export PATH="/opt/nvim-linux64/bin:$PATH"
-# npm global prefix (e.g. ccstatusline); set `npm config set prefix ~/.npm-global` to populate.
+# npm global prefix (e.g. ccstatusline); install.sh's install_node sets it.
 [ -d "$HOME/.npm-global/bin" ] && export PATH="$HOME/.npm-global/bin:$PATH"
 # WSL2: expose wezterm CLI so smart-splits.nvim can cross nvim→wezterm pane boundary
 [ -d "/mnt/c/Program Files/WezTerm" ] && export PATH="$PATH:/mnt/c/Program Files/WezTerm"
@@ -37,6 +37,9 @@ export PATH="$HOME/.local/bin:$PATH"
 if grep -qi microsoft /proc/version 2>/dev/null; then
     [[ -z "$DISPLAY" ]] && export DISPLAY=:0
     [[ -z "$WAYLAND_DISPLAY" ]] && export WAYLAND_DISPLAY=wayland-0
+    # Strip the Windows PATH WSL appends (keeps only the interop .exe dirs this
+    # repo uses) so Windows npm/claude/ccstatusline shims can't shadow Linux ones.
+    [[ -f "$(dirname "${BASH_SOURCE[0]}")/wsl-path.sh" ]] && source "$(dirname "${BASH_SOURCE[0]}")/wsl-path.sh"
     __dotfiles_wsl_bin="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/wsl-bin"
     if [[ -d "$__dotfiles_wsl_bin" ]]; then
         export PATH="$__dotfiles_wsl_bin:$PATH"

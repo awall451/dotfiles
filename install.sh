@@ -22,7 +22,12 @@ TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 
 # Make ~/.local/bin discoverable to the script itself so `command -v` finds
 # tools installed there (e.g. the bat→batcat shim) on subsequent runs.
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+# WSL2: drop the appended Windows PATH so `command -v` can't be satisfied by a
+# Windows-side install (npm, claude, ccstatusline shims). See shell/wsl-path.sh.
+if grep -qi microsoft /proc/version 2>/dev/null; then
+  source "$REPO_DIR/shell/wsl-path.sh"
+fi
 
 for arg in "$@"; do
   case "$arg" in
@@ -689,10 +694,66 @@ install_tools() {
 
 install_tools
 
+# Install a native Linux Node.js (needed by ccstatusline). Skipped if one is
+# already on PATH — nvm/fnm/apt installs are all fine. Otherwise the official
+# LTS tarball goes to ~/.local/node with node/npm/npx symlinked into
+# ~/.local/bin (no sudo), and npm's global prefix is pointed at ~/.npm-global
+# (on PATH via shell/bashrc) so `npm install -g` doesn't write into the tarball.
+NODE_MAJOR=22
+install_node() {
+  if [[ $SKIP_TOOLS -eq 1 ]]; then
+    return
+  fi
+  if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+    echo "node: already installed ($(node --version))"
+    return
+  fi
+  local arch
+  case "$(uname -m)" in
+    x86_64)        arch=x64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) echo "node: unknown arch $(uname -m) — install manually: https://nodejs.org"; return ;;
+  esac
+  if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
+    echo "node: need curl + tar — install manually: https://nodejs.org"
+    return
+  fi
+  local base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x" dst="$HOME/.local/node"
+  echo "node: installing v${NODE_MAJOR} LTS tarball (linux-$arch) → $dst"
+  if [[ $DRY_RUN -eq 1 ]]; then
+    echo "  + curl $base/node-v*-linux-$arch.tar.xz | tar -xJ -C $dst; ln -s into ~/.local/bin"
+    return
+  fi
+  local sums asset sum tmp
+  sums="$(curl -fsSL "$base/SHASUMS256.txt")" || { echo "node: can't reach nodejs.org"; return; }
+  read -r sum asset < <(grep -E " node-v[0-9.]+-linux-$arch\.tar\.xz\$" <<<"$sums") || true
+  if [[ -z "${asset:-}" ]]; then
+    echo "node: no linux-$arch tarball listed in $base"
+    return
+  fi
+  tmp="$(mktemp)"
+  if curl -fsSL "$base/$asset" -o "$tmp" && echo "$sum  $tmp" | sha256sum -c --status; then
+    rm -rf "$dst" && mkdir -p "$dst" "$HOME/.local/bin"
+    tar -xJf "$tmp" --strip-components=1 -C "$dst"
+    local b
+    for b in node npm npx; do ln -sfn "$dst/bin/$b" "$HOME/.local/bin/$b"; done
+    npm config set prefix "$HOME/.npm-global"
+    echo "node: installed $(node --version)"
+  else
+    echo "node: download or checksum failed for $asset"
+  fi
+  rm -f "$tmp"
+}
+
+install_node
+
 # Install ccstatusline (the binary that renders the multi-line status bar
 # configured in claude/ccstatusline/settings.json). Without it, Claude Code's
 # statusLine command resolves to a missing binary and renders blank.
-# npm-based — skip cleanly if npm is missing.
+# npm-based (Linux npm from install_node) — skip cleanly if npm is missing.
+# On WSL2 the PATH filter above is what keeps a Windows `npm install -g
+# ccstatusline` shim (which execs a `node` that doesn't exist on the Linux
+# side) from passing the `command -v` check.
 install_ccstatusline() {
   if [[ $SKIP_TOOLS -eq 1 ]]; then
     return
@@ -704,8 +765,7 @@ install_ccstatusline() {
   fi
 
   if ! command -v npm >/dev/null 2>&1; then
-    echo "ccstatusline: npm not on PATH — install manually:"
-    echo "  npm install -g ccstatusline   (after: npm config set prefix ~/.npm-global)"
+    echo "ccstatusline: npm not on PATH — install Node, then: npm install -g ccstatusline"
     return
   fi
 
@@ -713,11 +773,38 @@ install_ccstatusline() {
   if ! run npm install -g ccstatusline; then
     echo "ccstatusline: npm install failed — try:"
     echo "  npm config set prefix ~/.npm-global && npm install -g ccstatusline"
-    echo "  then add ~/.npm-global/bin to PATH"
   fi
 }
 
 install_ccstatusline
+
+# Install the native Linux Claude Code build into ~/.local/bin/claude (the
+# path lunarvim/config.lua hardcodes for claudecode.nvim). Without it, on WSL2
+# a Windows-side `npm install -g @anthropic-ai/claude-code` used to win via the
+# appended Windows PATH (now stripped, see shell/wsl-path.sh) and run the
+# *Windows* build: wrong ~/.claude, no screenshot paste, tools in PowerShell.
+# Tests the exact path since that's what claudecode.nvim needs.
+install_claude_code() {
+  if [[ $SKIP_TOOLS -eq 1 ]]; then
+    return
+  fi
+  if [[ -x "$HOME/.local/bin/claude" ]]; then
+    echo "claude: already installed (native)"
+    return
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "claude: curl missing — install manually: curl -fsSL https://claude.ai/install.sh | bash"
+    return
+  fi
+  echo "claude: installing native build to ~/.local/bin/claude"
+  if [[ $DRY_RUN -eq 1 ]]; then
+    echo "[dry-run] curl -fsSL https://claude.ai/install.sh | bash"
+    return
+  fi
+  curl -fsSL https://claude.ai/install.sh | bash || echo "claude: native install failed"
+}
+
+install_claude_code
 
 # Install neovim from the official GitHub release tarball (NOT apt) then
 # bootstrap LunarVim. Apt nvim on Ubuntu 24.04 is 0.9.5 which is too old for
