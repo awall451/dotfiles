@@ -455,15 +455,16 @@ install_bootstrap_xclip() {
 }
 install_bootstrap_xclip
 
-# The wsl-bin/ shims (xclip, wl-paste, xdg-open) are run straight out of the
-# repo — bashrc prepends the directory to PATH instead of symlinking anything
-# into $HOME — so their exec bit is load-bearing, and it is easy to lose:
-# editing this repo from Windows over \\wsl.localhost (SMB) drops the POSIX
-# mode. A non-executable shim is worse than a missing one, because PATH lookup
-# skips it and the failure reads as "xdg-open: command not found".
-ensure_wsl_shims_executable() {
+# The wsl-bin/ shims (xclip, wl-paste, xdg-open), the ssh-bin/ shims and the
+# clipboard-bridge server are run straight out of the repo — bashrc prepends
+# the shim dirs to PATH and the systemd unit execs serve in place, nothing is
+# symlinked into $HOME — so their exec bit is load-bearing, and it is easy to
+# lose: editing this repo from Windows over \\wsl.localhost (SMB) drops the
+# POSIX mode. A non-executable shim is worse than a missing one, because PATH
+# lookup skips it and the failure reads as "xdg-open: command not found".
+ensure_shims_executable() {
   local f
-  for f in "$REPO_DIR"/shell/wsl-bin/*; do
+  for f in "$REPO_DIR"/shell/wsl-bin/* "$REPO_DIR"/shell/ssh-bin/* "$REPO_DIR"/shell/clipboard-bridge/serve; do
     [[ -e "$f" ]] || continue
     if [[ ! -x "$f" ]]; then
       run chmod +x "$f"
@@ -471,7 +472,106 @@ ensure_wsl_shims_executable() {
     fi
   done
 }
-ensure_wsl_shims_executable
+ensure_shims_executable
+
+# Clipboard bridge, sending side: a systemd user socket at
+# $XDG_RUNTIME_DIR/clipboard-bridge.sock that runs shell/clipboard-bridge/serve
+# per connection and answers with this machine's clipboard *image*. Nothing
+# reaches a remote host unless ~/.ssh/config forwards the socket for that Host
+# (see shell/clipboard-bridge/README.md). Installed on every host with a user
+# systemd — on a headless box it's an idle socket that is never connected to.
+# Units are generated (not linked) because ExecStart needs this machine's
+# absolute repo path.
+install_clipboard_bridge() {
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "clipboard-bridge: no systemd user instance — skipping"
+    return
+  fi
+  local dir="$HOME/.config/systemd/user" changed=0 name content
+  local socket_unit service_unit
+  socket_unit="[Unit]
+Description=Clipboard image bridge for SSH sessions (dotfiles)
+
+[Socket]
+ListenStream=%t/clipboard-bridge.sock
+SocketMode=0600
+Accept=yes
+
+[Install]
+WantedBy=sockets.target
+"
+  service_unit="[Unit]
+Description=Clipboard image bridge connection (dotfiles)
+
+[Service]
+ExecStart=$REPO_DIR/shell/clipboard-bridge/serve
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+"
+  for name in clipboard-bridge.socket clipboard-bridge@.service; do
+    if [[ $name == *.socket ]]; then content="$socket_unit"; else content="$service_unit"; fi
+    if [[ -f "$dir/$name" ]] && [[ "$(cat "$dir/$name")" == "${content%$'\n'}" ]]; then
+      continue
+    fi
+    changed=1
+    echo "clipboard-bridge: writing ~/.config/systemd/user/$name"
+    if [[ $DRY_RUN -eq 0 ]]; then
+      mkdir -p "$dir"
+      printf '%s' "$content" > "$dir/$name"
+    fi
+  done
+  if (( changed )); then
+    run systemctl --user daemon-reload
+  fi
+  if ! systemctl --user is-active --quiet clipboard-bridge.socket; then
+    run systemctl --user enable --now clipboard-bridge.socket
+  else
+    echo "clipboard-bridge: socket active"
+  fi
+}
+install_clipboard_bridge
+
+# Clipboard bridge, receiving side: sshd does not remove a forwarded Unix
+# socket when the session ends, so the next login's RemoteForward fails to
+# bind ("remote port forwarding failed for listen path") and paste silently
+# stops working. `StreamLocalBindUnlink yes` makes sshd replace the stale file.
+# Only touches hosts that run sshd and include sshd_config.d; validated with
+# `sshd -t` before reload, removed again if validation fails.
+install_sshd_stream_unlink() {
+  if [[ $SKIP_TOOLS -eq 1 ]]; then
+    return
+  fi
+  local sshd="" conf=/etc/ssh/sshd_config.d/50-dotfiles-clipboard-bridge.conf
+  local want="StreamLocalBindUnlink yes"
+  [[ -x /usr/sbin/sshd ]] && sshd=/usr/sbin/sshd
+  [[ -z "$sshd" && -x /usr/bin/sshd ]] && sshd=/usr/bin/sshd
+  if [[ -z "$sshd" ]]; then
+    return
+  fi
+  if [[ -f "$conf" ]] && grep -qx "$want" "$conf"; then
+    echo "sshd: StreamLocalBindUnlink already set"
+    return
+  fi
+  if ! grep -qsE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*' /etc/ssh/sshd_config; then
+    echo "sshd: sshd_config doesn't Include sshd_config.d — add '$want' to /etc/ssh/sshd_config manually"
+    return
+  fi
+  echo "sshd: setting '$want' (sudo) — lets the SSH clipboard bridge rebind after reconnects"
+  if [[ $DRY_RUN -eq 1 ]]; then
+    echo "  + echo '$want' | sudo tee $conf; sudo $sshd -t; sudo systemctl reload sshd|ssh"
+    return
+  fi
+  printf '# Managed by dotfiles install.sh (SSH clipboard bridge)\n%s\n' "$want" | sudo tee "$conf" >/dev/null || return
+  if ! sudo "$sshd" -t; then
+    echo "sshd: config test failed — removing $conf"
+    sudo rm -f "$conf"
+    return
+  fi
+  sudo systemctl reload sshd 2>/dev/null || sudo systemctl reload ssh 2>/dev/null \
+    || echo "sshd: reload failed — restart sshd to apply"
+}
+install_sshd_stream_unlink
 
 # --- mappings: <repo path>  <home-relative path>
 link lunarvim/config.lua          .config/lvim/config.lua

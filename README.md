@@ -251,9 +251,19 @@ Small wrappers that fill gaps WSL2 leaves between Linux CLI tools and Windows. *
 `install.sh` automates the two prerequisites:
 
 - **`install_bootstrap_xclip`** — apt-installs the real `xclip` behind the wrapper (WSL2 + Debian only). Without it, every text copy exits 127; that's what breaks `gh auth login`'s one-time-code copy. It checks `/usr/bin/xclip` rather than `command -v xclip` on purpose — **run `install.sh` from an interactive shell and `command -v xclip` finds the wrapper**, concluding xclip is installed while the real binary is still missing.
-- **`ensure_wsl_shims_executable`** — re-applies `chmod +x` to everything in `wsl-bin/`. The exec bit is load-bearing here (PATH lookup skips non-executable files, so the failure reads as `command not found`) and editing this repo from Windows over `\\wsl.localhost` drops the POSIX mode.
+- **`ensure_shims_executable`** — re-applies `chmod +x` to everything in `wsl-bin/` and `ssh-bin/`, and to `clipboard-bridge/serve`. The exec bit is load-bearing here (PATH lookup skips non-executable files, so the failure reads as `command not found`) and editing this repo from Windows over `\\wsl.localhost` drops the POSIX mode.
 
 ---
+
+### SSH clipboard bridge (`shell/clipboard-bridge/`, `shell/ssh-bin/`)
+
+Paste a screenshot from this PC into Claude Code running on a remote host over SSH. `install.sh` sets up both halves on every machine: a systemd user socket that serves the local clipboard image, and on the remote an `xclip` shim (on PATH only in SSH sessions) that reads from it. To enable it for a host, add one line to its `Host` block in `~/.ssh/config` on the local machine:
+
+```
+  RemoteForward /home/%r/.cache/clipboard-bridge.sock ${XDG_RUNTIME_DIR}/clipboard-bridge.sock
+```
+
+Only images cross, never text. Details, safety notes and troubleshooting: [`shell/clipboard-bridge/README.md`](shell/clipboard-bridge/README.md).
 
 ## Docker helpers (`shell/docker.sh`)
 

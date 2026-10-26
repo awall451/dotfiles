@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# xclip wrapper for SSH sessions — the client half of the clipboard bridge.
+#
+# A headless remote has no clipboard, so Claude Code's image paste
+# (`xclip -selection clipboard -t TARGETS -o`, then `-t image/png -o`) finds
+# nothing. When the SSH session carries the bridge socket (a RemoteForward to
+# shell/clipboard-bridge/serve on the machine you SSH'd from), clipboard image
+# reads are answered from *that* machine's clipboard instead.
+#
+# Everything else — text, primary selection, writes — goes to the real xclip
+# untouched, and with no socket the wrapper is a pure passthrough.
+#
+# Put on PATH by shell/bashrc only when $SSH_CONNECTION is set.
+
+set -uo pipefail
+
+SOCK="${CLIPBOARD_BRIDGE_SOCK:-$HOME/.cache/clipboard-bridge.sock}"
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+mode=""
+selection="primary"
+target="STRING"
+i=1
+while [ $i -le $# ]; do
+    arg="${!i}"
+    case "$arg" in
+        -i|-in)            mode=in ;;
+        -o|-out)           mode=out ;;
+        -sel|-selection)   i=$((i+1)); selection="${!i:-clipboard}" ;;
+        -t|-target)        i=$((i+1)); target="${!i:-STRING}" ;;
+    esac
+    i=$((i+1))
+done
+
+# Send one request line to the bridge, copy the reply to stdout. Fails if the
+# socket is absent/stale or the reply is empty (no image on the other end).
+bridge() {
+    [[ -S "$SOCK" ]] || return 1
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 -I -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(10)
+try:
+    s.connect(sys.argv[1])
+    s.sendall(sys.argv[2].encode() + b"\n")
+    s.shutdown(socket.SHUT_WR)
+    got = 0
+    while True:
+        b = s.recv(65536)
+        if not b:
+            break
+        sys.stdout.buffer.write(b)
+        got += len(b)
+except OSError:
+    sys.exit(1)
+sys.exit(0 if got else 1)
+' "$SOCK" "$1"
+}
+
+# First xclip on PATH that isn't this wrapper.
+real_xclip() {
+    local d
+    local IFS=:
+    for d in $PATH; do
+        [[ "$d" == "$SELF_DIR" ]] && continue
+        [[ -x "$d/xclip" ]] && { printf '%s\n' "$d/xclip"; return 0; }
+    done
+    return 1
+}
+
+if [[ "$mode" == "out" && "$selection" == "clipboard" ]]; then
+    case "$target" in
+        TARGETS)   bridge targets && exit 0 ;;
+        image/png) bridge png && exit 0 ;;
+    esac
+fi
+
+if real="$(real_xclip)"; then
+    exec "$real" "$@"
+fi
+# No real xclip on a headless box: behave like an empty clipboard.
+exit 1

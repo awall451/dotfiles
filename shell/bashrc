@@ -49,6 +49,15 @@ if grep -qi microsoft /proc/version 2>/dev/null; then
     fi
     unset __dotfiles_wsl_bin
 fi
+# SSH sessions: prepend ssh-bin/, whose xclip answers clipboard *image* reads
+# from the machine you SSH'd from (via the RemoteForward'd clipboard-bridge
+# socket) so Claude Code image paste works on a headless remote. Passthrough
+# to the real xclip for everything else. See shell/clipboard-bridge/README.md.
+if [[ -n "${SSH_CONNECTION:-}" ]]; then
+    __dotfiles_ssh_bin="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/ssh-bin"
+    [[ -d "$__dotfiles_ssh_bin" ]] && export PATH="$__dotfiles_ssh_bin:$PATH"
+    unset __dotfiles_ssh_bin
+fi
 # WSL2: force tokyonight_storm background via OSC 11 so WezTerm paints it before first keypress.
 # ConPTY on Windows delays background painting until first terminal output; this triggers it.
 # No-op on Linux (WEZTERM_PANE unset outside WezTerm, or on native Linux where this isn't needed).

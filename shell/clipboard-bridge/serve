@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Clipboard bridge server — runs on the machine you SSH *from* (WSL2 or a
+# native Linux desktop) and hands its clipboard *image* to the remote end.
+#
+# Started per connection by systemd socket activation (clipboard-bridge.socket,
+# Accept=yes), so stdin/stdout are the connected socket. The socket lives in
+# $XDG_RUNTIME_DIR (0600) and reaches a remote host only through an
+# `RemoteForward` you opt into per Host in ~/.ssh/config; on the remote side
+# shell/ssh-bin/xclip is the client.
+#
+# Protocol: one request line, then the reply, then close.
+#   targets  → "image/png\n" if the clipboard holds an image, else nothing
+#   png      → the PNG bytes, else nothing
+# Images only, on purpose: text never crosses (copied passwords stay local),
+# and text paste over SSH already works through the terminal itself.
+#
+# `targets` saves the PNG it had to fetch anyway, and a `png` request within
+# CACHE_SECS is served from that copy. Claude Code always asks targets then
+# png back to back, and each fetch on WSL is a ~1.5s PowerShell start.
+
+set -uo pipefail
+
+CACHE="${XDG_RUNTIME_DIR:-/tmp}/clipboard-bridge.png"
+CACHE_SECS=10
+REPO_SHELL="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+
+umask 077
+
+# Write the clipboard image as PNG to stdout; non-zero if there is none.
+dump_png() {
+    if grep -qi microsoft /proc/version 2>/dev/null; then
+        # systemd user services don't get the Windows PATH; the wsl-bin shim
+        # needs powershell.exe on it.
+        PATH="$PATH:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0" \
+            "$REPO_SHELL/wsl-bin/xclip" -selection clipboard -t image/png -o 2>/dev/null
+    else
+        # Desktop sessions usually import these into the systemd user
+        # environment; fall back to the common defaults if not.
+        if [[ -n "${WAYLAND_DISPLAY:-}" ]] || [[ -S "${XDG_RUNTIME_DIR:-/nonexistent}/wayland-0" ]]; then
+            WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}" wl-paste --type image/png 2>/dev/null && return 0
+        fi
+        DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -t image/png -o 2>/dev/null
+    fi
+}
+
+refresh_cache() {
+    local tmp
+    tmp="$(mktemp "$CACHE.XXXXXX")" || return 1
+    if dump_png >"$tmp" && [[ -s "$tmp" ]]; then
+        mv -f "$tmp" "$CACHE"
+        return 0
+    fi
+    rm -f "$tmp" "$CACHE"
+    return 1
+}
+
+cache_fresh() {
+    [[ -s "$CACHE" ]] || return 1
+    (( $(date +%s) - $(stat -c %Y "$CACHE") <= CACHE_SECS ))
+}
+
+IFS= read -r -t 5 req || exit 0
+case "${req%$'\r'}" in
+    targets)
+        refresh_cache && printf 'image/png\n'
+        ;;
+    png)
+        if cache_fresh || refresh_cache; then
+            cat "$CACHE"
+        fi
+        ;;
+esac
+exit 0
