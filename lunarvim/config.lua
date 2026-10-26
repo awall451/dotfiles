@@ -469,14 +469,12 @@ vim.api.nvim_create_autocmd("VimEnter", {
   end,
 })
 
--- Markdown: disable wrap so render-markdown tables stay aligned.
--- Toggle per-buffer with `:set wrap` if you want prose wrapping back.
-vim.api.nvim_create_autocmd("FileType", {
-  pattern = "markdown",
-  callback = function()
-    vim.opt_local.wrap = false
-  end,
-})
+-- Soft-wrap long lines everywhere (LunarVim defaults to nowrap). linebreak
+-- breaks at word boundaries, breakindent keeps the continuation indented.
+-- Wide render-markdown tables wrap too; `:setlocal nowrap` to straighten one.
+vim.opt.wrap = true
+vim.opt.linebreak = true
+vim.opt.breakindent = true
 
 -- Nvim-tree
 lvim.builtin.nvimtree.setup.view.side = "right"
