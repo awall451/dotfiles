@@ -9,37 +9,41 @@
 -- ~/.config/lvim/config.lua
 
 -- Fix nvim-treesitter (pinned May-2024 master, now archived) on Neovim 0.11+:
--- upstream calls `query.add_predicate("has-ancestor?", fn, true)` where the
--- positional `true` is read as `opts.all` in 0.11, so the handler receives a
--- TSNode[] instead of a TSNode and `node:parent()` errors on every Go buffer
--- (go highlights.scm uses `#not-has-parent? @spell import_spec`). Re-register
--- with explicit `all = false` to restore single-node semantics. Hooked to the
--- lazy.nvim `LazyLoad` event filtered to `nvim-treesitter`, so it runs right
--- after that plugin's own broken `add_predicate` call (otherwise our override
--- would be clobbered when nvim-treesitter eventually lazy-loads on BufRead).
-vim.api.nvim_create_autocmd("User", {
-  pattern = "LazyLoad",
-  callback = function(ev)
-    if ev.data ~= "nvim-treesitter" then return end
-    local query = vim.treesitter.query
-    if not (query and query.add_predicate) then return end
-    local function has_ancestor(match, _pattern, _bufnr, pred)
-      local node = match[pred[2]]
-      if type(node) == "table" then node = node[#node] end
-      if not node then return true end
-      local ancestor_types = { unpack(pred, 3) }
-      local just_direct_parent = pred[1]:find("has-parent", 1, true)
-      node = node:parent()
-      while node do
-        if vim.tbl_contains(ancestor_types, node:type()) then return true end
-        if just_direct_parent then node = nil else node = node:parent() end
-      end
-      return false
+-- since 0.11 (and unconditionally in 0.12, which dropped `opts.all`) predicate
+-- and directive handlers receive `match[id]` as a TSNode[] list, but every
+-- handler in nvim-treesitter's query_predicates.lua indexes it as a single
+-- TSNode and calls `node:range()` / `node:parent()` on the list. Seen as
+-- `has-parent?` errors on Go buffers and `trim!` errors from nvim-ufo folding
+-- markdown ("attempt to call method 'range' (a nil value)"). Wrap the
+-- registration functions so any handler registered *from that file* gets a
+-- match view that yields the last node of each capture (the pre-0.11
+-- behaviour). Must be installed before nvim-treesitter lazy-loads; handlers
+-- from Neovim itself and other plugins are left untouched.
+do
+  local query = vim.treesitter.query
+  local function single_node(handler)
+    return function(match, ...)
+      local view = setmetatable({}, {
+        __index = function(_, id)
+          local v = match[id]
+          if type(v) == "table" then return v[#v] end
+          return v
+        end,
+      })
+      return handler(view, ...)
     end
-    pcall(query.add_predicate, "has-ancestor?", has_ancestor, { force = true, all = false })
-    pcall(query.add_predicate, "has-parent?", has_ancestor, { force = true, all = false })
-  end,
-})
+  end
+  for _, fn in ipairs({ "add_predicate", "add_directive" }) do
+    local orig = query[fn]
+    query[fn] = function(name, handler, opts)
+      local src = debug.getinfo(2, "S").source
+      if src:find("nvim-treesitter/query_predicates", 1, true) then
+        handler = single_node(handler)
+      end
+      return orig(name, handler, opts)
+    end
+  end
+end
 
 -- Appearance
 lvim.colorscheme = "tokyonight"
