@@ -328,6 +328,12 @@ lvim.plugins = {
   -- Companion logic lives in wezterm/wezterm.lua (process-aware key handler).
   {
     "mrjones2014/smart-splits.nvim",
+    -- Pinned: v3 (2026-10-16) moved multiplexer support out of core into
+    -- separate backend plugins, and backend-wezterm replaces the hand-rolled
+    -- `smart_split_action` in wezterm.lua with its own plugin plus an env-var
+    -- handshake that would need forwarding through WSLENV. Stay on the last v2
+    -- release until that migration is done deliberately.
+    version = "v2.1.1-final",
     lazy = false,
     config = function()
       require("smart-splits").setup({
