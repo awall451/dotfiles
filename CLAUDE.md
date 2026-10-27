@@ -35,7 +35,7 @@ Configs are designed to run unmodified on multiple machines (Linux, WSL on Windo
 
 Other tool-specific cross-platform notes:
 
-- **WezTerm**: detects Windows via `wezterm.target_triple:find('windows')` and switches `default_domain`/`default_prog` to `WSL:Ubuntu-24.04`.
+- **WezTerm**: detects Windows via `wezterm.target_triple:find('windows')` and switches `default_domain`/`default_prog` to WSL. The distro defaults to `Ubuntu-24.04`, which is correct on the primary machines. **Keep that default.** A PC whose distro has another name (for example `Ubuntu`) sets the `WEZTERM_WSL_DISTRO` Windows user env var instead (`wsl_distro()`). A wrong name leaves wezterm unable to open a shell. Auto-detection was tried and rejected. Also Windows-only: `Shift+Enter` sends ESC+CR (Meta+Enter) because ConPTY drops the Shift and Claude Code would submit instead of inserting a newline. In (n)vim the key is forwarded unchanged, since ESC would leave insert mode.
 - **LunarVim**: clipboard block at the bottom unconditionally configures `win32yank-wsl`. This is WSL-specific; if cross-OS support is added, gate it the same way WezTerm gates its WSL block.
 
 ## LunarVim config shape

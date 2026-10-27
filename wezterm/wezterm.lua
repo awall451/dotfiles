@@ -5,9 +5,22 @@ local config = {}
 
 local is_windows = wezterm.target_triple:find('windows') ~= nil
 
+-- WSL distro to open: 'Ubuntu-24.04' (the primary machines). A PC whose
+-- distro is named differently sets the WEZTERM_WSL_DISTRO Windows user env
+-- var (e.g. `setx WEZTERM_WSL_DISTRO Ubuntu`) — a wrong name leaves wezterm
+-- unable to open a shell.
+local function wsl_distro()
+  local override = os.getenv('WEZTERM_WSL_DISTRO')
+  if override and override ~= '' then
+    return override
+  end
+  return 'Ubuntu-24.04'
+end
+
 if is_windows then
-  config.default_domain = 'WSL:Ubuntu-24.04'
-  config.default_prog = { 'wsl.exe', '-d', 'Ubuntu-24.04', '--cd', '~' }
+  local distro = wsl_distro()
+  config.default_domain = 'WSL:' .. distro
+  config.default_prog = { 'wsl.exe', '-d', distro, '--cd', '~' }
   -- Forward WEZTERM_PANE into WSL via WSLENV. Without this, wsl.exe strips
   -- it, and `tt` (which bridges to wezterm.exe) has no pane to title.
   -- Do NOT add WEZTERM_UNIX_SOCKET/p — it would path-translate to /mnt/c/...,
@@ -136,6 +149,25 @@ config.keys = {
   { key = 'k', mods = 'ALT', action = smart_split_action('resize', 'k') },
   { key = 'l', mods = 'ALT', action = smart_split_action('resize', 'l') },
 }
+
+-- Shift+Enter on Windows: ConPTY drops the Shift, so WSL apps only ever see
+-- a plain Enter and Claude Code submits instead of inserting a newline (on
+-- native Linux wezterm passes Shift+Enter through and this isn't needed).
+-- Send ESC+CR (Meta+Enter), which Claude Code also takes as "newline". Not in
+-- (n)vim, where ESC would leave insert mode — forward the key unchanged there.
+if is_windows then
+  table.insert(config.keys, {
+    key = 'Enter',
+    mods = 'SHIFT',
+    action = wezterm.action_callback(function(win, pane)
+      if is_vim(pane) then
+        win:perform_action(act.SendKey { key = 'Enter', mods = 'SHIFT' }, pane)
+      else
+        win:perform_action(act.SendString '\x1b\r', pane)
+      end
+    end),
+  })
+end
 
 config.disable_default_key_bindings = false
 

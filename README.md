@@ -61,6 +61,16 @@ Per-machine drift goes in untracked override files:
 
 Defined in `wezterm/wezterm.lua`. Wezterm defaults stay enabled; the bindings below are additions or pane-aware overrides.
 
+On Windows it opens the WSL distro `Ubuntu-24.04`. On a PC whose distro has a different name, set the Windows user env var `WEZTERM_WSL_DISTRO` to that name. Do this **before** running `install.sh`, or the synced config opens a distro that doesn't exist and WezTerm can't start a shell.
+
+1. Find the distro name: run `wsl -l -v` in PowerShell (e.g. `Ubuntu`).
+2. Press Start, type `environment`, open **Edit environment variables for your account**.
+3. In the top box, **User variables for <you>**, click **New…** (not the one under System variables).
+4. Variable name `WEZTERM_WSL_DISTRO`, value the distro name. Click OK, then OK again.
+5. Run `./install.sh` from WSL, then fully quit WezTerm (every window) and start it again.
+
+Shortcut for steps 2–4: `setx WEZTERM_WSL_DISTRO Ubuntu` in PowerShell. Check with `echo $env:WEZTERM_WSL_DISTRO` in a new PowerShell. Remove with `reg delete HKCU\Environment /v WEZTERM_WSL_DISTRO /f`.
+
 ### Panes
 
 | Key | Action |
@@ -70,6 +80,7 @@ Defined in `wezterm/wezterm.lua`. Wezterm defaults stay enabled; the bindings be
 | `Ctrl+H/J/K/L` | Move between panes (smart-splits-aware: forwards into nvim if focused pane runs nvim) |
 | `Alt+H/J/K/L`  | Resize current pane |
 | `Ctrl+Shift+L` | Disabled (was "clear scrollback") to avoid clashing with `Ctrl+L` move |
+| `Shift+Enter` | Windows only: sends Meta+Enter so Claude Code inserts a newline (ConPTY drops the Shift); unchanged inside nvim |
 
 ### Tabs (wezterm built-ins, kept as-is)
 
