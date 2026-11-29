@@ -480,10 +480,14 @@ vim.opt.breakindent = true
 lvim.builtin.nvimtree.setup.view.side = "right"
 lvim.builtin.nvimtree.setup.view.width = 50
 
--- WSL clipboard via win32yank (native Linux/macOS use nvim defaults)
+-- WSL clipboard via win32yank (native Linux/macOS use nvim defaults).
+-- install.sh puts win32yank.exe in ~/.local/bin. Only wire it up when it is
+-- actually executable: with `unnamedplus` every yank/delete hits the provider,
+-- so a missing binary turns each `dd` into an E475 error prompt. Without it,
+-- nvim's own provider detection takes over (xclip shim via WSLg).
 local is_wsl = vim.fn.has("wsl") == 1
   or ((vim.uv or vim.loop).os_uname().release:lower():match("microsoft") ~= nil)
-if is_wsl then
+if is_wsl and vim.fn.executable("win32yank.exe") == 1 then
   vim.opt.clipboard:append("unnamedplus")
   vim.g.clipboard = {
     name = "win32yank-wsl",

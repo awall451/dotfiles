@@ -1106,6 +1106,50 @@ install_lazygit() {
 
 install_lazygit
 
+# win32yank.exe: the clipboard bridge lunarvim/config.lua uses on WSL2
+# (`unnamedplus`, so every yank/delete calls it). Windows binary, installed
+# into ~/.local/bin on the Linux side so the WSL PATH filter can't hide it.
+# Version + zip sha256 pinned; extracted with python3's zipfile (no unzip dep).
+WIN32YANK_VERSION=v0.1.1
+WIN32YANK_ZIP_SHA256=247c9a05b94387a884b49d3db13f806b1677dfc38020f955f719be6902260cd6
+install_win32yank() {
+  if [[ $SKIP_TOOLS -eq 1 ]]; then
+    return
+  fi
+  if ! grep -qi microsoft /proc/version 2>/dev/null; then
+    return
+  fi
+  local dst="$HOME/.local/bin/win32yank.exe"
+  if [[ -x "$dst" ]]; then
+    echo "win32yank: already installed"
+    return
+  fi
+  if ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    echo "win32yank: need curl + python3 — install manually: https://github.com/equalsraf/win32yank/releases"
+    return
+  fi
+  echo "win32yank: installing $WIN32YANK_VERSION → $dst"
+  if [[ $DRY_RUN -eq 1 ]]; then
+    echo "  + curl -L .../win32yank-x64.zip; extract win32yank.exe; install -m 755 → $dst"
+    return
+  fi
+  local tmpdir
+  tmpdir="$(mktemp -d)"
+  if curl -fsSL "https://github.com/equalsraf/win32yank/releases/download/$WIN32YANK_VERSION/win32yank-x64.zip" -o "$tmpdir/w.zip" \
+    && echo "$WIN32YANK_ZIP_SHA256  $tmpdir/w.zip" | sha256sum -c --status \
+    && mkdir "$tmpdir/x" \
+    && python3 -I -m zipfile -e "$tmpdir/w.zip" "$tmpdir/x" \
+    && mkdir -p "$HOME/.local/bin" \
+    && install -m 755 "$tmpdir/x/win32yank.exe" "$dst"; then
+    echo "win32yank: installed"
+  else
+    echo "win32yank: download, checksum or extract failed"
+  fi
+  rm -rf "$tmpdir"
+}
+
+install_win32yank
+
 install_nerd_fonts
 
 # On WSL2, also deploy wezterm.lua to the Windows-side user profile so the

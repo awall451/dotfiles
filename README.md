@@ -213,7 +213,7 @@ Preview plugin needs `npm install` on first load (`cd app && npm install` runs a
 
 - Spell check on (`en_us`), undercurl underline.
 - Mouse enabled in all modes.
-- WSL clipboard via `win32yank-wsl` (Windows-side binary required).
+- WSL clipboard via `win32yank-wsl`. `install.sh` installs `win32yank.exe` to `~/.local/bin`; if it is missing, nvim falls back to its default provider instead of erroring.
 - `vim.notify` filters `position_encoding` and `deprecated` warnings.
 - nvim-tree opens on the right, 50 cols wide.
 
