@@ -500,6 +500,7 @@ link claude/ccstatusline/settings.json  .config/ccstatusline/settings.json
 link claude/skills/spawn          .claude/skills/spawn
 link claude/skills/sessions       .claude/skills/sessions
 link claude/skills/status         .claude/skills/status
+link claude/skills/tldr           .claude/skills/tldr
 # Always-on Remote Control hub: user unit runs hub.sh at login, snapshots
 # running background sessions at logout and resumes them next boot.
 link claude/hub/hub.sh            .config/claude-hub/hub.sh
