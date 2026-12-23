@@ -17,10 +17,15 @@ HUB_ID="$(tr -d '[:space:]' <"$HOME/.config/claude-hub/hub.id" 2>/dev/null || tr
 
 strip_ansi() { sed 's/\x1b\[[0-9;?]*[A-Za-z]//g'; }
 rc_url() {
-  local b
-  b="$(grep -l "\"jobId\":\"$1\"" "$HOME"/.claude/sessions/*.json 2>/dev/null | head -1)"
-  if [[ -n "$b" ]]; then
-    b="$(sed -n 's/.*"bridgeSessionId":"\([^"]*\)".*/\1/p' "$b")"
+  # Only the live worker's file counts: files of dead processes stay behind.
+  local b pid
+  pid="$(claude agents --json 2>/dev/null | python3 -c '
+import json,sys
+for a in json.load(sys.stdin):
+    if a.get("kind")=="background" and a.get("pid") and a.get("id")==sys.argv[1]:
+        print(a["pid"]); break' "$1" 2>/dev/null || true)"
+  if [[ -n "$pid" && -f "$HOME/.claude/sessions/$pid.json" ]]; then
+    b="$(sed -n 's/.*"bridgeSessionId":"\([^"]*\)".*/\1/p' "$HOME/.claude/sessions/$pid.json")"
     [[ -n "$b" ]] && { echo "https://claude.ai/code/$b"; return; }
   fi
   claude logs "$1" 2>/dev/null | strip_ansi | grep -o 'https://claude\.ai/code/session_[A-Za-z0-9]*' | head -1 || true

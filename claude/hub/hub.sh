@@ -41,6 +41,15 @@ for a in json.load(sys.stdin):
         print(a["id"])' 2>/dev/null || true
 }
 
+# Pid of the live background worker with this short id; empty when none.
+live_pid() {
+  claude agents --json 2>/dev/null | python3 -c '
+import json,sys
+for a in json.load(sys.stdin):
+    if a.get("kind")=="background" and a.get("pid") and a.get("id")==sys.argv[1]:
+        print(a["pid"]); break' "$1" 2>/dev/null || true
+}
+
 is_running() { running_ids | grep -qx "$1"; }
 
 # `claude stop` returns before the worker is gone; resuming in that window
@@ -50,19 +59,57 @@ wait_stopped() {
   return 1
 }
 
+# Delete session records (~/.claude/sessions/<pid>.*) that processes of an
+# earlier boot left behind for this session. On WSL the pid namespace changes
+# between boots, and the CLI treats a record from another namespace as still
+# running: every resume then forks a copy. Only call this for a session that is
+# not live. A record goes only if it is from another namespace AND older than
+# this namespace's init.
+drop_stale_records() {
+  python3 - "$1" "$HOME/.claude/sessions" "$(ps -o etimes= -p 1)" <<'PYEOF' || true
+import glob, json, os, sys, time
+full, root, up = sys.argv[1], sys.argv[2], int(sys.argv[3])
+ns, boot = os.readlink("/proc/self/ns/pid"), time.time() - up
+for path in glob.glob(os.path.join(root, "*.json")):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        domain = d.get("pidDomain") or ""
+        if d.get("sessionId") != full or not domain or domain.endswith(ns):
+            continue
+        if os.path.getmtime(path) >= boot:
+            continue
+        for old in glob.glob(glob.escape(path[:-len("json")]) + "*"):
+            os.remove(old)
+    except (OSError, ValueError):
+        continue
+PYEOF
+}
+
+# Id of the copy in `claude --bg --resume` output; empty if resumed in place.
+copy_id() { printf '%s\n' "$1" | strip_ansi | sed -n 's/.*started a copy as \([0-9a-f]\{8\}\).*/\1/p' | head -1; }
+
+discard_copy() {
+  claude stop "$1" >/dev/null 2>&1 || true
+  wait_stopped "$1" || true
+  claude rm "$1" >/dev/null 2>&1 || true
+}
+
 # Resume a session by full UUID without flags. If the daemon forked a copy
-# (id still tearing down), discard the copy, wait, and try once more.
+# (id still tearing down), discard the copy, wait, and try once more. Returns 2
+# if it forks again; that copy is discarded too, so no copy is ever left over.
 resume_quiet() {
-  local short="$1" full="$2" out copy
-  wait_stopped "$short" || true
-  out="$(claude --bg --resume "$full" 2>&1)" || { printf '%s\n' "$out"; return 1; }
-  copy="$(printf '%s\n' "$out" | sed -n 's/.*started a copy as \([0-9a-f]\{8\}\).*/\1/p')"
-  if [[ -n "$copy" ]]; then
-    claude stop "$copy" >/dev/null 2>&1; wait_stopped "$copy" || true; claude rm "$copy" >/dev/null 2>&1 || true
+  local short="$1" full="$2" out copy try
+  for try in 1 2; do
     wait_stopped "$short" || true
+    drop_stale_records "$full"
     out="$(claude --bg --resume "$full" 2>&1)" || { printf '%s\n' "$out"; return 1; }
-  fi
-  printf '%s\n' "$out"
+    copy="$(copy_id "$out")"
+    [[ -n "$copy" ]] || { printf '%s\n' "$out"; return 0; }
+    discard_copy "$copy"
+  done
+  echo "resume of $short keeps forking a copy"
+  return 2
 }
 
 # Real transcripts only (<uuid>.jsonl). The CLI can leave
@@ -79,9 +126,12 @@ full_id() { local t; t="$(transcript_for "$1")"; [[ -n "$t" ]] && basename "$t" 
 rc_url() {
   # Live source: ~/.claude/sessions/<pid>.json carries the current
   # bridgeSessionId (the URL changes whenever the session is resumed).
-  local f b
-  f="$(grep -l "\"jobId\":\"$1\"" "$HOME"/.claude/sessions/*.json 2>/dev/null | head -1)"
-  if [[ -n "$f" ]]; then
+  # Take it only from the live worker's own file: files of dead processes stay
+  # behind, and their URL would make a dead session look connected.
+  local f b pid
+  pid="$(live_pid "$1")"
+  f="$HOME/.claude/sessions/$pid.json"
+  if [[ -n "$pid" && -f "$f" ]]; then
     b="$(sed -n 's/.*"bridgeSessionId":"\([^"]*\)".*/\1/p' "$f")"
     [[ -n "$b" ]] && { echo "https://claude.ai/code/$b"; return 0; }
   fi
@@ -125,12 +175,16 @@ start() {
     # copy. If the daemon no longer knows it (fresh boot), no Remote Control
     # URL appears; then stop it and resume again with explicit flags, which
     # keeps the same id when there are no saved options.
-    out="$(resume_quiet "$id" "$(full_id "$id")")" || { echo "hub: resume failed:" >&2; echo "$out" >&2; exit 1; }
+    # Status 2 (it only forks) also takes the flagged path, which adopts the
+    # copy as the new hub, so the next watchdog run finds a live hub.
+    local rc=0
+    out="$(resume_quiet "$id" "$(full_id "$id")")" || rc=$?
+    (( rc == 0 || rc == 2 )) || { echo "hub: resume failed:" >&2; echo "$out" >&2; exit 1; }
     if printf '%s' "$out" | grep -q 'saved options'; then
       echo "hub: resumed $id (saved options)"
     else
       echo "hub: resumed $id without saved options; checking Remote Control"
-      if ! URL_TIMEOUT=20 wait_url "$id" >/dev/null; then
+      if (( rc == 2 )) || ! URL_TIMEOUT=20 wait_url "$id" >/dev/null; then
         claude stop "$id" >/dev/null 2>&1 || true
         out="$(claude --bg --resume "$(full_id "$id")" --remote-control "$HUB_NAME" --name "$HUB_NAME" 2>&1)" || { echo "hub: flagged resume failed:" >&2; echo "$out" >&2; exit 1; }
         newid="$(printf '%s\n' "$out" | strip_ansi | sed -n 's/.*backgrounded · \([0-9a-f]\{8\}\).*/\1/p' | head -1)"
